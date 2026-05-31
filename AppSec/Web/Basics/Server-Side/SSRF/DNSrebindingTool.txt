@@ -1,0 +1,4 @@
+# https://www.youtube.com/watch?v=90AdmqqPo1Y, 
+# https://github.com/leetCipher/bug-bounty-labs/blob/main/ssrf-with-dns-rebinding-lab/poc/poc.py
+
+https://lock.cmpxchg8b.com/rebinder.html    (TTL will be less than 1 sec) (Give a live genuine public IP address, not just anything that comes to your mind)
