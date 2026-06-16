@@ -1,61 +1,48 @@
 import os
 import re
 
-
 LOG_PATTERN = re.compile(
-    r'\b(log|logger|LOGGER)\.(info|debug|error|warn|trace|fatal)\s*\('
-    r'(?=[\s\S]*?\b(?:id|user|user-id|login|login-id)\b)'
-    r'[\s\S]*?\);',
+    r'\b(log|logger|LOGGER)\.(info|debug|error|warn|trace|fatal)\s*\([\s\S]*?\);',
     re.IGNORECASE
 )
 
-def review_logs(file_path):
-    """grabs all places where looging is done"""
+SENSITIVE_PATTERN = re.compile(
+    r'\b(?:user|login|token|access-token|email)\b',
+    re.IGNORECASE
+)
 
+
+def find_sensitive_logs(java_file):
     try:
-        with open(file_path, 'r', encoding='utf-8') as f:
+        with open(java_file, 'r', encoding='utf-8') as f:
             content = f.read()
-            for match in LOG_PATTERN.findall(content):
-                yield match[0], match[1]
+
+        for match in LOG_PATTERN.finditer(content):
+            log_statement = match.group(0)
+
+            if SENSITIVE_PATTERN.search(log_statement):
+                yield {
+                    "file": java_file,
+                    "statement": log_statement.strip()
+                }
 
     except Exception as e:
-        print(f'error reading {file_path}')
-        
+        print(f"Error reading {java_file}: {e}")
 
-    pass
 
-def scan_java_directory(source_dir):
-    """Recusrively walks through directories and perform review operations"""
-    logs = []
-
-    print(os.walk(source_dir))
-
-    for root, _, files in os.walk(source_dir):
+def scan_project(project_root):
+    for root, _, files in os.walk(project_root):
         for file in files:
-            if file.endswith('.java'):
-                file_path  = os.path.join(root, file)
-
-                for level, message in review_logs(file_path):
-                    logs.append({
-                        'file': file_path,
-                        'level': level.upper(),
-                        'message': message.strip()
-                    })
-
-    return logs
-
+            if file.endswith(".java"):
+                yield from find_sensitive_logs(
+                    os.path.join(root, file)
+                )
 
 
 if __name__ == "__main__":
+    project_path = r"C:\MySpringProject"
 
-    # path to folder which needs to be scanned
-    # SOURCE_DIR = r"C:\path\to\folder"
-    SOURCE_DIR = './src'
-
-    items = scan_java_directory(SOURCE_DIR)
-    print(items)
-
-
-    # for key, val in items:
-    #     print(key, val)
-
+    for result in scan_project(project_path):
+        print("=" * 120)
+        print(f"FILE: {result['file']}")
+        print(result['statement'])
