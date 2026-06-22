@@ -1,3 +1,50 @@
+```
+1. Kerberos Fundamentals
+   - TGT
+   - TGS
+   - PAC
+   - SPN
+   - Delegation
+
+2. Credential Access
+   - AS-REP Roasting
+   - Kerberoasting
+   - Shadow Credentials
+   - gMSA
+
+3. ACL Abuse
+   - GenericAll
+   - GenericWrite
+   - WriteDACL
+   - WriteOwner
+   - ForceChangePassword
+
+4. Delegation Abuse
+   - Constrained Delegation
+   - RBCD
+
+5. Ticket Forgery
+   - Golden Ticket
+   - Silver Ticket
+
+6. ADCS
+   - ESC1–ESC16
+
+7. Privileged Groups
+   - Server Operators
+   - Backup Operators
+   - Print Operators
+
+8. Lateral Movement
+   - Pass-the-Hash
+   - Pass-the-Ticket
+
+9. Credential Harvesting
+   - LAPS
+   - Browser Credentials
+
+```
+
 # Tools
 
 
@@ -97,6 +144,141 @@ Miscellaneous Functions
 **Rubeus**
 
 [Command Line Usage](https://github.com/GhostPack/Rubeus?tab=readme-ov-file#command-line-usage)
+
+# KEY COMPONENTS
+
+1. **KDC (Key Distribution Center)**
+
+- The KDC is a service running on every Domain Controller, It verifies identities and issues tickets.
+
+2. **TGT (Ticket Granting Ticket)**
+
+- A TGT is the first ticket issued after successful authentication, Without a TGT user Cannot request service tickets. The TGT is protected using the KRBTGT account key.
+
+3. **TGS (Service Ticket)**
+
+- A TGS is used to access a specific service for example mssql, ldap http etc.., The TGS is protected using a key derived from the target service account.
+
+4. **SPN (Service Principal Name)**
+
+- An SPN uniquely identifies a service in Active Directory for example (MSSQLSvc/sql01.domain.local, HTTP/web01.domain.local, CIFS/fileserver.domain.local etc). The KDC uses SPN to determine the specific Active Directory service account which is running the service, basically to find who owns the service.
+
+5. **PAC (Privilege Attribute Certificate)**
+
+- The PAC contains authorization information (Username, SID, Group Memberships, Privileges). The PAC determines what a user can do after authentication.
+
+
+# KEY CONCEPTS
+
+1. Kerberos Authentication Flow
+
+```
++---------+
+|  User   |
++---------+
+     |
+     | 1. Authentication
+     v
++---------+
+|   KDC   |
++---------+
+     |
+     | 2. TGT
+     v
++---------+
+|  User   |
++---------+
+     |
+     | 3. Request TGS
+     v
++---------+
+|   KDC   |
++---------+
+     |
+     | 4. TGS
+     v
++---------+
+|  User   |
++---------+
+     |
+     | 5. Access Service
+     v
++---------+
+| Service |
++---------+
+```
+
+2. Delegation
+
+Delegation is a Kerberos feature that allows a service to authenticate to another service on behalf of a user.
+
+For example The user logs into a web application. The web application then needs to access SQL Server using the user's identity. The backend service must know who the original user is and Delegation solves this problem.
+
+Active Directory supports: 3 types of delegation
+```
+1. Unconstrained Delegation
+
+2. Constrained Delegation
+
+3. Resource-Based Constrained Delegation (RBCD)
+```
+
+**Unconstrained Delegation**
+
+The oldest and most dangerous delegation type. A server trusted for unconstrained delegation can impersonate users to any service in the domain.
+
+How it works? - When a user connects to a delegation server: The Domain Controller sends user TGT to that delegation server, The server now possesses the user's TGT.
+
+Now if the delegation server is compromised then attacker can impersonate as user.
+
+```
+Unconstrained Delegation
+
+"Trust me with everything"
+```
+
+**Constrained Delegation**
+
+Microsoft introduced constrained delegation to reduce risk, in this A service is allowed to impersonate users only to specific services. this configuration is stored in `msDS-AllowedToDelegateTo`.
+
+Constrained Delegation relies on `S4U2Self` and `S4U2Proxy`.
+
+**S4U2Self** Allows a service to obtain a service ticket for a user without knowing the user's password.
+
+**S4U2Proxy** Allows that ticket to be used against an approved backend service.
+
+If an attacker compromises WEB01 and and it has delegation rights to  MSSQLSvc/sql01 then the attacker may be able to impersonate users to SQL.
+
+```
+Constrained Delegation
+
+"Trust me only here"
+```
+
+
+**Resource-Based Constrained Delegation (RBCD)**
+
+RBCD is Modern delegation model introduced in newer Windows versions. Stored on the target computer in `msDS-AllowedToActOnBehalfOfOtherIdentity`
+
+In Traditional Constrained Delegation: WEB01 says: that "I can delegate to SQL01".
+
+While in RBCD SQL01 says: "WEB01 can act for users".
+
+
+Now if Attacker has GenericAll over SQL01$ The attacker can modify: msDS-AllowedToActOnBehalfOfOtherIdentity and and trust a machine they control.
+
+
+
+| Feature            | Unconstrained | Constrained       | RBCD                |
+| ------------------ | ------------- | ----------------- | ------------------- |
+| Who Decides Trust? | Domain Admin  | Source Server     | Target Server       |
+| Scope              | Any Service   | Specific Services | Specific Principals |
+| Uses S4U?          | No            | Yes               | Yes                 |
+| Most Dangerous?    | ✅ Yes         | Moderate          | Moderate            |
+| Common Abuse?      | TGT Theft     | S4U Abuse         | ACL Abuse           |
+
+
+
 
 # ENUMERATION
 ## BASIC ENUMERATION
@@ -382,47 +564,75 @@ https://github.com/danielmiessler/SecLists/blob/master/Usernames/cirt-default-us
 ./kerbrute_linux_amd64 userenum --dc 10.10.10.248 -d intelligence.htb users
 ```
 
-# ABUSE KERBEROS
+# CREDENTIAL ACCESS
+
+Remember these three roasting attacks: These are often among the first credential-access techniques performed during an Active Directory assessment.
+
+1. AS-REP (GetNPUsers)
+2. Kerberosting (GetUserSPNs)
+3. Password Spray (Multiple Users, one password)
+
+#### AS-REP Roasting 
+
+The attack targets accounts that have: `"Do not require Kerberos preauthentication"`
+
+Normally, when a user logs in, The KDC requires proof that the user knows their password before issuing any authentication data. The user's password-derived key is used to encrypt a timestamp. The KDC decrypts it and verifies it user knows password or not, if it is correct then it proceeds with AS-REP ie issuing TGT.
+
+Pre-authentication is an optional Kerberos feature, when it is enabled the client sends a KRB_AS_REQ message that contains its identity in cleartext along with a timestamp encrypted in its secret key, It ensures the user is requesting a TGT for himself., When Preauthentication Is Disabled, then No password proof is required. The KDC immediately returns an AS-REP response IE TGT. since this TGT is encrypted with users password hash, attacker can get that hash and crack it offlie.
+
+
+1. The attacker requests authentication data for the user. (AS-Req)
+2. Because preauthentication is disabled: The returned response contains crackable material.(TGT encrypted with users password hash)
+3. No further communication with the Domain Controller is required.
+
+Requirements: 
+- Knowledge of a valid username
+- Target account with preauthentication disabled
+
+This is what makes AS-REP Roasting particularly attractive during initial enumeration.
+
 ```
-We can gain password of users using these attacks
+# Get AS-REP hashes in hashcat format or John format
+GetNPUsers.py DOMAIN/ -usersfile users.txt -format hashcat -dc-ip target.com > asrep_hashes.txt
+
+impacket-GetNPUsers  htb.local/  -format john -outputfile hashes.txt -dc-ip 10.10.10.161
+
+impacket-GetNPUsers -no-pass raz0rblack.thm/ -usersfile users.txt -format john -outputfile hashes.txt -dc-ip 10.10.98.90
+
+for user in $(cat users); do GetNPUsers.py -no-pass -dc-ip 10.10.10.192 blackfield.local/$user | grep krb5asrep; done
+
+# From Windows with Rubeus
+Rubeus.exe asreproast /format:hashcat /outfile:asrep_hashes.txt
 ```
+```
+# Crack hash
 
-#### AS-REP Roast
+hashcat -m 18200 asrep_hashes.txt rockyou.txt
 
-We can use list of users and send AS-REQ to KDC on behlf of them and recieve AS-REP message. Finally, to crack the harvested AS_REP messages, Hashcat or John can be used.
-
-Root Cause? - The root cause here is `Pre-Authentication`, Pre-authentication is an optional Kerberos feature, when it is enabled the client sends a KRB_AS_REQ message that contains its identity in cleartext along with a timestamp encrypted in its secret key, It ensures the user is requesting a TGT for himself. But if Pre-authentication is disbaled for user, client can request TGT for this user and AS ie Authentication Server can verify if its the actual user requesting TGT, it simply sends TGT without caring, since this TGT is encrypted with users password hash, attacker can get that hash and crack it offlie. 
+john --wordlist=rockyou.txt hash.txt
+```
 
 [More](https://wentzwu.com/2022/08/29/kerberos-pre-authentication/)
 
 
-##### impacket-GetNPUsers.py
-```
-impacket-GetNPUsers  htb.local/  -format john -outputfile hashes.txt -dc-ip 10.10.10.161
-```
-```
-impacket-GetNPUsers -no-pass raz0rblack.thm/ -usersfile users.txt -format john -outputfile hashes.txt -dc-ip 10.10.98.90
-```
-```
-impacket-GetNPUsers -no-pass raz0rblack.thm/ -usersfile users.txt -format hashcat -outputfile hashes.txt -dc-ip 10.10.98.90
-```
-```
-for user in $(cat users); do GetNPUsers.py -no-pass -dc-ip 10.10.10.192 blackfield.local/$user | grep krb5asrep; done
-```
 #### Kerberosting
 
-Finding Service Accounts with SPN - Kerberosting (Finding Kerberostable User)
+Kerberoasting is a password-cracking attack against Active Directory service accounts where an authenticated user requests Kerberos service tickets (TGS), extracts them, and cracks them offline to recover service account credentials.
 
-We could check to see if there are any service accounts in the domain. If there are service accounts with a SPN `Service Principle Name` set, we could Kerberoast them and attempt to crack their hash offline.
+**Why Kerberosting ?** : The objective is to get the password of a service account. A service account is an account used by applications and services to run, These accounts typically have Elevated privileges, Long-lived passwords and Rare password rotations making them attractive targets. These accounts may already possess Local Admin Rights, Server Admin Rights or Delegation Rights
 
-Root Cause? - The KDC and a service account has one thing in common ie the service account password. After the KDC gives us a TGT, it will then send us a TGS, which has been signed with the password hash of the service account. If we can get that TGS, we could take it offline and attempt to crack it to recover the password.
+A Service Principal Name (SPN) uniquely identifies a service in Active Directory, The KDC uses the SPN to determine which account owns this/that service. We could check to see If there are service accounts with a SPN `Service Principle Name` set, we could Kerberoast them and attempt to crack their hash offline. 
+
 In AD if an authenticated user has valid TGT and knows a service SPN then he can request a TGS for that service, While TGT's are signed by a special account called KRBTGT, TGS's are signed with the hash of the requested service account. 
 
-[More](https://www.misecurity.net/tryhackme-enterprise-walkthrough2/#why-this-works)
-[More](https://0xdf.gitlab.io/2018/12/08/htb-active.html#kerberoasting)
-[More](https://www.redsiege.com/wp-content/uploads/2020/08/Kerberoastv4.pdf)
+**Attack Flow**
 
-##### impacket-GetUserSPNs.py
+1. Obtain Domain Credentials: Any valid domain user is sufficient. No admin rights required.
+2. Discover SPNs: Find accounts that have registered SPNs.
+3. Request TGS: requests a service ticket. The KDC sees this as normal activity.
+4. Offline Cracking: TGS's are signed with the hash of the requested service account. 
+
+
 (This will get us TGS for service account with SPN set and will dump its hash, further we can crack the hash)
 First we verify if there is Kerberostable User
 
@@ -449,9 +659,178 @@ sudo apt install ntpdate
 nptupdate <IP>
 ```
 
+[More](https://www.misecurity.net/tryhackme-enterprise-walkthrough2/#why-this-works)
+[More](https://0xdf.gitlab.io/2018/12/08/htb-active.html#kerberoasting)
+[More](https://www.redsiege.com/wp-content/uploads/2020/08/Kerberoastv4.pdf)
+
+
+# DELEGATON ABUSE
+
+#### RBCD
+
+**Resource-Based Constrained Delegation (RBCD)**
+
+RBCD is Modern delegation model introduced in newer Windows versions. Stored on the target computer in `msDS-AllowedToActOnBehalfOfOtherIdentity`
+
+Normally, delegation allows one service to act on behalf of a user, in RBCD "The target server decides who can delegate to it."
+
+If an attacker can modify the target server's msDS-AllowedToActOnBehalfOfOtherIdentity attribute, they can add a machine they control and then impersonate users to that server.
+
+**Attack Flow**
+
+1. Create Fake Machine: The attacker creates a new computer account in AD. Because computer accounts have their own Kerberos identity and password. By default, normal domain users can often create up to 10 machine accounts because by default `MachineAccountQuota = 10`
+
+2. Modify RBCD Attribute: The attacker modifies the target server's (FILESERVER$) `msDS-AllowedToActOnBehalfOfOtherIdentity` attribute and adds the fake computer (FAKEPC$) to it. Now the domain believes: "FAKEPC$ is allowed to act on behalf of users when accessing FILESERVER$."
+
+```
+FILESERVER$
+    trusts
+FAKEPC$
+```
+
+- The attacker doesn't need Domain Admin privileges, They only need rights to modify the target computer object's attributes, such as `GenericAll`, `GenericWrite`, `WriteDACL`or `WriteProperty` on the target computer object.
+
+
+3. S4U2Self: Now the attacker requests a Kerberos ticket for another user, Normally it will request ticket for Administrator user, This is called Service For User To Self (S4U2Self).
+
+
+4. S4U2Proxy: After requesting ticket for another user ie Administrator , Now the attacker exchanges that ticket for access to the target service on behalf of administrator. Since Because FILESERVER$ trusts FAKEPC$ via RBCD the KDC approves access as The KDC believes the delegation is legitimate.
+
+5. Impersonate Administrator: The attacker now possesses a valid Kerberos service ticket that says: "Administrator accessing FILESERVER$". The attacker can now do various things that an administrator would do like Dump secrets from that server.
+
+```
+1. Create FAKEPC$
+            |
+            v
+2. Add FAKEPC$ to
+   msDS-AllowedToActOnBehalfOfOtherIdentity
+   on FILESERVER$
+            |
+            v
+3. FILESERVER$ now trusts FAKEPC$
+            |
+            v
+4. S4U2Self
+   -> Obtain ticket as Administrator
+            |
+            v
+5. S4U2Proxy
+   -> Request ticket to FILESERVER$
+              as Administrator
+            |
+            v
+6. Access FILESERVER$
+   as Administrator
+
+```
+
+
+# PERSISTENCE
+
 #### Golden Ticket (Forged TGT)
 
+Every TGT issued by the KDC is protected using the KRBTGT account's secret key., A Golden Ticket attack is a Kerberos attack where an attacker obtains the KRBTGT account hash and uses it to forge their own TGT (Ticket Granting Ticket). The forged TGT allows the attacker to impersonate any user, including Domain Admins, without knowing their passwords.
+The attacker never needs the victim's password.
+
+[!NOTE] Attack Requirements: To perform a Golden Ticket attack, the attacker must already have high privileges and obtain the KRBTGT hash. Typically: Domain Admin or DC compromise or DCSync attack is required first. This is why Golden Ticket is usually a post-compromise persistence technique
+
+```
+Attacker
+   |
+   | Obtains KRBTGT hash
+   v
+
+KRBTGT Hash
+   |
+   | Forge TGT
+   v
+
+Fake TGT for:
+Administrator
+Domain Admin
+Any User
+
+   |
+   v
+
+Domain Controller accepts it
+```
+
+Kerberoasting vs Golden Ticket
+
+| Feature                     | Kerberoasting                       | Golden Ticket               |
+| --------------------------- | ----------------------------------- | --------------------------- |
+| Target                      | Service account passwords           | KRBTGT account              |
+| Goal                        | Recover service account credentials | Forge TGTs                  |
+| Requires                    | Any authenticated domain user       | KRBTGT hash                 |
+| Cracking involved?          | Yes (offline cracking)              | No                          |
+| Initial or Post-compromise? | Initial privilege escalation        | Post-compromise persistence |
+| Ticket involved             | TGS                                 | TGT                         |
+| Impact                      | Compromise service account          | Full domain compromise      |
+
+
+
+Perform Attack
+
+1. Create forged TGT with stolen krbtgt hash to gain domain admin access.
+
+```
+# Using Mimikatz (requires krbtgt hash)
+kerberos::golden /user:Administrator /domain:DOMAIN.COM /sid:S-1-5-21-XXX-XXX-XXX /krbtgt:KRBTGT_HASH /id:500
+
+# Using Impacket
+ticketer.py -nthash KRBTGT_HASH -domain-sid S-1-5-21-XXX-XXX-XXX -domain DOMAIN.COM Administrator
+```
+Using Golden Tickets
+```
+# Set ticket
+export KRB5CCNAME=Administrator.ccache
+
+# Access any resource
+psexec.py DOMAIN/Administrator@target.com -k -no-pass
+```
+
+
 #### Silver Ticket (Forged TGS)
+
+A Silver Ticket attack is a Kerberos attack where an attacker obtains the password hash (or AES key) of a service account and uses it to forge TGS (Service Tickets) for that specific service.
+
+From an attacker's perspective, a Silver Ticket attack makes sense when the goal is to access a specific service without relying on the Domain Controller. because Attacker can directly go to service, instead of going it via domain controller.
+
+[!Note] Requirements for a Silver Ticket Attack: Requirements for a Silver Ticket Attack ie (NTLM Hash or AES key), secondly The attacker must know Service Type (CIFS, MSSQL, HTTP, etc.), SPN and target server, Domain Name, Domain SID and Target User Identity
+
+a Silver Ticket does not require Domain Admin or Compromised Domain Controller.
+
+```
+TGT  --> Protected by KRBTGT key
+
+TGS  --> Protected by Service Account key
+```
+for example If an attacker gets the hash of the account running a service, they can create fake TGS tickets for that service.
+```
+MSSQLSvc/sql01      --> svc_sql hash
+HTTP/web01          --> svc_web hash
+CIFS/fileserver01   --> computer account hash
+```
+
+For example, Suppose the attacker has: svc_sql hash, Now The attacker creates the service ticket themselves. The attacker directly presents the forged ticket to the service, The SQL server checks: Can I decrypt this ticket using my service key? the answer will be yes, because the attacker used the correct service account hash, The service accepts the ticket.
+
+```
+Attacker
+     |
+     | Forge TGS
+     v
+Fake SQL Service Ticket
+
+
+Fake TGS
+     |
+     v
+Signed/Encrypted
+using svc_sql key
+```
+
+
 Silver Tickets can be more dangerous than Golden Tickets – while the scope is more limited than Golden Tickets, the required hash is easier to get and there is no communication with a DC when using them, so detection is more difficult than Golden Tickets.
 
 What it is? - Silver Tickets are forged Kerberos Ticket Granting Service (TGS) tickets, also called service tickets.
